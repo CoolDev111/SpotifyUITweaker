@@ -1,5 +1,6 @@
 import asyncio
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -9,10 +10,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
@@ -65,9 +68,10 @@ SPOTIFY_CANDIDATES = (
 )
 
 DEBUG_PORT = 9222
+DEBUG_HOST = "127.0.0.1"
 RELEASE_PAGE = "https://github.com/CoolDev111/SpotifyUITweaker/releases"
 
-LAUNCHER_VERSION = "1.5.8"
+LAUNCHER_VERSION = "1.5.9"
 
 LAUNCHER_AUMID = SPOTIFY_CANDIDATES[0] if IS_WINDOWS else "SpotifyUITweaker.Client"
 _SHORTCUT_NAME = "SpotifyUITweaker.lnk"
@@ -952,6 +956,69 @@ if IS_WINDOWS:
             _com_release(pf)
             _com_release(link)
 
+    def _shortcut_cache_path(path):
+        cache_dir = os.path.join(_SPOTIFY_LNK_DIR, "shortcut-cache")
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+        except OSError:
+            return None
+        key = hashlib.sha256(os.path.abspath(path).encode("utf-8")).hexdigest()[:20]
+        return os.path.join(cache_dir, key + ".json")
+
+    def _remove_legacy_shortcut_cache(path):
+        legacy_path = path + ".spotifyuitweaker.json"
+        try:
+            os.remove(legacy_path)
+        except OSError:
+            pass
+
+    def _shortcut_is_current(spec):
+        path = spec["path"]
+        _remove_legacy_shortcut_cache(path)
+        cache_path = _shortcut_cache_path(path)
+        if not cache_path:
+            return False
+        try:
+            with open(cache_path, "r", encoding="utf-8") as fh:
+                cached = json.load(fh)
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        except (OSError, ValueError, TypeError):
+            return False
+        expected = {
+            "target": spec["target"],
+            "arguments": spec.get("arguments", ""),
+            "workdir": spec.get("workdir", ""),
+            "icon": spec.get("icon") or spec["target"],
+            "aumid": spec["aumid"],
+            "version": LAUNCHER_VERSION,
+        }
+        return cached == expected and _lnk_read_aumid_binary(raw) == spec["aumid"]
+
+    def _cache_shortcut(spec):
+        cache_path = _shortcut_cache_path(spec["path"])
+        if not cache_path:
+            return
+        cached = {
+            "target": spec["target"],
+            "arguments": spec.get("arguments", ""),
+            "workdir": spec.get("workdir", ""),
+            "icon": spec.get("icon") or spec["target"],
+            "aumid": spec["aumid"],
+            "version": LAUNCHER_VERSION,
+        }
+        tmp_path = cache_path + ".tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                json.dump(cached, fh)
+            os.replace(tmp_path, cache_path)
+        except OSError as exc:
+            _tblog(f"could not cache shortcut metadata for {spec['path']}: {exc!r}")
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
     def _taskbar_selftest():
         """Rehearse the whole shortcut flow in %TEMP% before touching the real
         Desktop/Start-menu locations, so one log line names the exact breaking
@@ -1055,6 +1122,15 @@ if IS_WINDOWS:
         desktop_lnk = targets[0]
         newly_created = not os.path.exists(desktop_lnk)
 
+        specs = [
+            {"path": t, "target": target, "arguments": arguments,
+             "workdir": workdir, "icon": icon_path, "aumid": LAUNCHER_AUMID}
+            for t in targets
+        ]
+
+        if all(_shortcut_is_current(spec) for spec in specs):
+            return desktop_lnk, False
+
         _com_ensure_thread()
         _com_probe()
         if not _SHELLLINK_PS_OK and not _WINDOW_STORE_OK:
@@ -1063,15 +1139,13 @@ if IS_WINDOWS:
                    "SHGetPropertyStoreForWindow both failed); COM-free "
                    "fallbacks engaged (binary .lnk stamp + SetProp atom)")
 
-        specs = [
-            {"path": t, "target": target, "arguments": arguments,
-             "workdir": workdir, "icon": icon_path, "aumid": LAUNCHER_AUMID}
-            for t in targets
-        ]
-
         saved = []
         verified = {}
         for spec in specs:
+            if _shortcut_is_current(spec):
+                saved.append(spec["path"])
+                verified[spec["path"]] = True
+                continue
             r = _write_lnk_inproc(spec)
             _tblog("lnk " + spec["path"] + ": " + "  ".join(r["steps"]))
             if r["saved"]:
@@ -1110,6 +1184,9 @@ if IS_WINDOWS:
                 verified_all = bool(saved) and all(verified.get(p, False) for p in saved)
 
         if saved:
+            for spec in specs:
+                if verified.get(spec["path"]):
+                    _cache_shortcut(spec)
             _tblog("shortcut written: " + ", ".join(saved)
                    + (" (identity VERIFIED)" if verified_all
                       else " (WARNING: identity stamp FAILED - pinning it will not merge Spotify)"))
@@ -1430,8 +1507,6 @@ foreach ($lnk in $spec.links) {
         if not _AUMID_OK:
             return
         _set_process_aumid()
-        _taskbar_selftest()
-        _probe_window_store()
         lnk, _created = _create_taskbar_shortcuts()
         if lnk:
             _prompt_pin_once(lnk)
@@ -1468,27 +1543,30 @@ foreach ($lnk in $spec.links) {
         spec = {"path": _SPOTIFY_LNK_PATH, "target": spotify_exe,
                 "arguments": args, "workdir": os.path.dirname(spotify_exe),
                 "icon": spotify_exe, "aumid": LAUNCHER_AUMID}
-        r = _write_lnk_inproc(spec)
-        stamped = r["saved"] and r["verified"]
+        stamped = _shortcut_is_current(spec)
         if not stamped:
-            _tblog("stamped Spotify .lnk in-proc: " + "  ".join(r["steps"]))
-            if r["saved"]:
-                b_ok, b_detail = _stamp_lnk_binary(_SPOTIFY_LNK_PATH, LAUNCHER_AUMID)
-                _tblog("stamped Spotify .lnk binary stamp: "
-                       + ("OK - " + b_detail if b_ok else "FAILED - " + b_detail))
-                stamped = b_ok
-        if not stamped:
-            ps_saved, ps_ok = _stamp_links_via_powershell([spec], LAUNCHER_AUMID)
-            if ps_ok:
-                stamped = True
-            elif ps_saved:
-                b_ok, b_detail = _stamp_lnk_binary(_SPOTIFY_LNK_PATH, LAUNCHER_AUMID)
-                _tblog("stamped Spotify .lnk binary stamp (post-PowerShell): "
-                       + ("OK - " + b_detail if b_ok else "FAILED - " + b_detail))
-                stamped = b_ok
+            r = _write_lnk_inproc(spec)
+            stamped = r["saved"] and r["verified"]
+            if not stamped:
+                _tblog("stamped Spotify .lnk in-proc: " + "  ".join(r["steps"]))
+                if r["saved"]:
+                    b_ok, b_detail = _stamp_lnk_binary(_SPOTIFY_LNK_PATH, LAUNCHER_AUMID)
+                    _tblog("stamped Spotify .lnk binary stamp: "
+                           + ("OK - " + b_detail if b_ok else "FAILED - " + b_detail))
+                    stamped = b_ok
+            if not stamped:
+                ps_saved, ps_ok = _stamp_links_via_powershell([spec], LAUNCHER_AUMID)
+                if ps_ok:
+                    stamped = True
+                elif ps_saved:
+                    b_ok, b_detail = _stamp_lnk_binary(_SPOTIFY_LNK_PATH, LAUNCHER_AUMID)
+                    _tblog("stamped Spotify .lnk binary stamp (post-PowerShell): "
+                           + ("OK - " + b_detail if b_ok else "FAILED - " + b_detail))
+                    stamped = b_ok
         if not stamped:
             _tblog("stamped Spotify .lnk unavailable; falling back to a direct spawn")
             return False
+        _cache_shortcut(spec)
         ok, detail = _shellexec(_SPOTIFY_LNK_PATH)
         _tblog("Spotify launched via stamped shortcut: " + ("yes" if ok else "no")
                + " (" + detail + ")")
@@ -1552,6 +1630,14 @@ def kill_spotify():
         subprocess.run(["killall", "Spotify"], **_quiet())
     else:
         subprocess.run(["pkill", "-x", "Spotify"], **_quiet())
+
+
+def is_spotify_running():
+    result = subprocess.run(
+        ["pgrep", "-x", "Spotify"],
+        **_quiet(),
+    )
+    return result.returncode == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1679,16 +1765,29 @@ def _sanitize_css_for_macos(css):
 def collect_extension_bundle():
     """Reads all extension HTML, CSS, JS, and theme files into a dictionary."""
     files = {}
-    for root, _, filenames in os.walk(BUNDLE_DIR):
-        for fname in filenames:
-            if fname.endswith((".css", ".js", ".html", ".json")) and fname not in ("main.py", "storage.json"):
-                full_path = os.path.join(root, fname)
-                rel_path = os.path.relpath(full_path, BUNDLE_DIR).replace("\\", "/")
-                with open(full_path, "r", encoding="utf-8") as f:
-                    text = f.read()
-                if fname.endswith(".css") and IS_MAC:
-                    text = _sanitize_css_for_macos(text)
-                files[rel_path] = text
+    asset_paths = [
+        "content.js",
+        "default.css",
+        "popup.html",
+        "popup.js",
+        "themes/themes.json",
+    ]
+    themes_dir = os.path.join(BUNDLE_DIR, "themes")
+    if os.path.isdir(themes_dir):
+        asset_paths.extend(
+            os.path.join("themes", name)
+            for name in sorted(os.listdir(themes_dir))
+            if name.endswith(".css")
+        )
+    for rel_path in asset_paths:
+        full_path = os.path.join(BUNDLE_DIR, rel_path)
+        if not os.path.isfile(full_path):
+            continue
+        with open(full_path, "r", encoding="utf-8") as f:
+            text = f.read()
+        if rel_path.endswith(".css") and IS_MAC:
+            text = _sanitize_css_for_macos(text)
+        files[rel_path.replace("\\", "/")] = text
 
     storage = {}
     if os.path.exists(STORAGE_PATH):
@@ -1720,7 +1819,7 @@ def extract_popup_parts(html_text):
 
 def is_debug_port_open():
     try:
-        with urllib.request.urlopen(f"http://localhost:{DEBUG_PORT}/json", timeout=0.5):
+        with urllib.request.urlopen(f"http://{DEBUG_HOST}:{DEBUG_PORT}/json", timeout=0.5):
             return True
     except Exception:
         return False
@@ -1735,9 +1834,8 @@ def restart_spotify_with_debug():
 
     print("[MSC] Closing existing Spotify instances...")
     kill_spotify()
-    time.sleep(1.0)
 
-    args = f"--remote-debugging-port={DEBUG_PORT} --remote-debugging-address=127.0.0.1"
+    args = f"--remote-debugging-port={DEBUG_PORT} --remote-debugging-address={DEBUG_HOST}"
     launched = False
     if IS_WINDOWS:
         print(f"[MSC] Launching Spotify through a stamped shortcut (taskbar merge) with {args} ...")
@@ -1748,24 +1846,56 @@ def restart_spotify_with_debug():
     if not launched:
         print(f"[MSC] Launching Spotify directly with {args} ...")
         subprocess.Popen(
-            [spotify_exe, f"--remote-debugging-port={DEBUG_PORT}", "--remote-debugging-address=127.0.0.1"],
+            [spotify_exe, f"--remote-debugging-port={DEBUG_PORT}", f"--remote-debugging-address={DEBUG_HOST}"],
             **_quiet()
         )
 
+def _spotify_target(targets):
+    pages = [target for target in targets if target.get("type") == "page"]
+    return next(
+        (target for target in pages if "open.spotify.com" in target.get("url", "")),
+        next((target for target in pages if "spotify.com" in target.get("url", "")), None),
+    )
+
+
+def _devtools_inspector_url(target):
+    frontend_url = target.get("devtoolsFrontendUrl", "")
+    if frontend_url:
+        parsed = urllib.parse.urlsplit(frontend_url)
+        path = parsed.path
+        if not path.startswith("/devtools/"):
+            path = "/devtools/inspector.html"
+        return urllib.parse.urlunsplit((
+            "http",
+            f"{DEBUG_HOST}:{DEBUG_PORT}",
+            path,
+            parsed.query,
+            "",
+        ))
+    ws_url = target.get("webSocketDebuggerUrl", "")
+    if ws_url:
+        return (
+            "devtools://devtools/bundled/inspector.html?ws="
+            + ws_url.split("://", 1)[-1]
+        )
+    return None
+
+
 def wait_for_spotify_target(timeout=30):
     deadline = time.time() + timeout
-    url = f"http://localhost:{DEBUG_PORT}/json"
+    url = f"http://{DEBUG_HOST}:{DEBUG_PORT}/json"
     print("[MSC] Waiting for Spotify page target...")
 
     while time.time() < deadline:
+        if not is_spotify_running():
+            raise TimeoutError("Spotify closed while waiting for its debugger target.")
         try:
             with urllib.request.urlopen(url, timeout=1) as resp:
                 targets = json.loads(resp.read().decode("utf-8"))
-                for target in targets:
-                    target_url = target.get("url", "")
-                    if target.get("type") == "page" and "spotify.com" in target_url:
-                        print(f"[MSC] Attached to: {target_url}")
-                        return target["webSocketDebuggerUrl"]
+                target = _spotify_target(targets)
+                if target and target.get("webSocketDebuggerUrl"):
+                    print(f"[MSC] Attached to: {target.get('url', '')}")
+                    return target["webSocketDebuggerUrl"]
         except Exception:
             pass
         time.sleep(0.5)
@@ -1783,7 +1913,7 @@ def build_extension_payload(bundle):
     serialized_popup_html = json.dumps(popup_html_body)
     serialized_popup_css = json.dumps(popup_css)
 
-    ver = "1.5.8"
+    ver = "1.5.9"
 
     return f"""
     (() => {{
@@ -1989,7 +2119,16 @@ def build_extension_payload(bundle):
             }};
 
             ensureNavButton();
-            const navObs = new MutationObserver(() => ensureNavButton());
+            let navButtonCheckQueued = false;
+            const queueNavButtonCheck = () => {{
+                if (navButtonCheckQueued) return;
+                navButtonCheckQueued = true;
+                requestAnimationFrame(() => {{
+                    navButtonCheckQueued = false;
+                    ensureNavButton();
+                }});
+            }};
+            const navObs = new MutationObserver(queueNavButtonCheck);
             navObs.observe(document.body, {{ childList: true, subtree: true }});
 
             document.addEventListener(
@@ -2045,14 +2184,17 @@ def build_extension_payload(bundle):
 def launch_devtools_window():
     """Opens the active Spotify DevTools inspector in a standalone browser window."""
     try:
-        with urllib.request.urlopen(f"http://localhost:{DEBUG_PORT}/json", timeout=2) as resp:
+        with urllib.request.urlopen(f"http://{DEBUG_HOST}:{DEBUG_PORT}/json", timeout=2) as resp:
             targets = json.loads(resp.read().decode("utf-8"))
-            target = next((t for t in targets if t.get("type") == "page"), None)
+            target = _spotify_target(targets)
             if not target:
-                return
+                print("[MSC] Cannot open DevTools: Spotify's page target is not available.")
+                return False
 
-            ws_part = target["webSocketDebuggerUrl"].replace("ws://", "")
-            inspector_url = f"http://localhost:{DEBUG_PORT}/devtools/inspector.html?ws={ws_part}"
+            inspector_url = _devtools_inspector_url(target)
+            if not inspector_url:
+                print("[MSC] Cannot open DevTools: Spotify did not publish an inspector URL.")
+                return False
 
             if IS_WINDOWS:
                 browser_candidates = [
@@ -2078,12 +2220,15 @@ def launch_devtools_window():
             browser_exe = next((p for p in browser_candidates if p and os.path.exists(p)), None)
 
             if browser_exe:
-                dev_profile = os.path.join(tempfile.gettempdir(), "msc-devtools-profile")
-                subprocess.Popen(
+                dev_profile = os.path.join(
+                    tempfile.gettempdir(),
+                    f"msc-devtools-{os.getpid()}-{time.time_ns()}",
+                )
+                os.makedirs(dev_profile, exist_ok=True)
+                return subprocess.Popen(
                     [
                         browser_exe,
                         f"--user-data-dir={dev_profile}",
-                        "--disable-web-security",
                         "--no-first-run",
                         "--no-default-browser-check",
                         f"--app={inspector_url}"
@@ -2091,9 +2236,13 @@ def launch_devtools_window():
                     **_quiet()
                 )
             else:
-                webbrowser.open(f"http://localhost:{DEBUG_PORT}")
+                opened = webbrowser.open(inspector_url, new=1)
+                if not opened:
+                    print("[MSC] Failed to open DevTools in the default browser.")
+                return opened
     except Exception as e:
         print(f"[MSC] Failed to launch DevTools: {e}")
+        return False
 
 async def session_loop(ws_url, payload, state):
     async with websockets.connect(ws_url, max_size=None) as ws:
@@ -2130,8 +2279,12 @@ async def session_loop(ws_url, payload, state):
 
         print("[MSC] Extension injected! Click the palette icon left of the notification bell (or press Alt+C).")
 
-        async for raw_msg in ws:
+        while True:
             try:
+                try:
+                    raw_msg = await asyncio.wait_for(ws.recv(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    continue
                 msg = json.loads(raw_msg)
                 if msg.get("method") == "Runtime.bindingCalled":
                     params = msg.get("params", {})
@@ -2148,8 +2301,9 @@ async def session_loop(ws_url, payload, state):
                         except OSError as exc:
                             print(f"[MSC] Could not save storage.json ({exc!r}). The Tweaker keeps working; settings just will not persist.")
                     elif name == "mscOpenDevTools":
-                        state["inspector"] = True
-                        launch_devtools_window()
+                        state["open_devtools"] = True
+                        print("[MSC] DevTools requested; releasing the launcher debugger connection.")
+                        break
                     elif name == "mscOpenRelease":
                         if params.get("payload") != RELEASE_PAGE:
                             print("[MSC] Ignored request to open an unapproved release URL.")
@@ -2159,6 +2313,8 @@ async def session_loop(ws_url, payload, state):
                                 print("[MSC] Failed to open the release page in a browser.")
                         except Exception as exc:
                             print(f"[MSC] Failed to open the release page: {exc}")
+            except ConnectionClosed:
+                raise
             except Exception as exc:
                 # A single malformed/failed message must never kill the session.
                 print(f"[MSC] Session message error (continuing): {exc!r}")
@@ -2228,7 +2384,7 @@ def main():
     global _session_started
     _session_started = True
 
-    if not is_debug_port_open():
+    if not is_spotify_running() or not is_debug_port_open():
         restart_spotify_with_debug()
     else:
         print("[MSC] Spotify already running with DevTools enabled, attaching directly...")
@@ -2248,7 +2404,7 @@ def main():
         try:
             ws_url = wait_for_spotify_target()
         except TimeoutError as exc:
-            if not is_debug_port_open():
+            if not is_spotify_running():
                 print(f"[MSC] {exc}")
                 print("[MSC] Spotify closed. Exiting cleanly.")
                 return
@@ -2263,7 +2419,7 @@ def main():
         attached_at = time.time()
         try:
             asyncio.run(session_loop(ws_url, payload, state))
-        except websockets.exceptions.ConnectionClosed:
+        except ConnectionClosed:
             pass
         except Exception as exc:
             print(f"[MSC] Debugger session error: {exc!r}")
@@ -2273,18 +2429,42 @@ def main():
         if not owns_session():
             print("[MSC] A newer launcher instance took over the session. Exiting without closing Spotify.")
             return
-        if not is_debug_port_open():
+        if not is_spotify_running():
             _revert_storage_if_crash(state)
             print("[MSC] Spotify closed. Exiting cleanly.")
             return
+        if state.pop("open_devtools", False):
+            inspector = launch_devtools_window()
+            if inspector:
+                state["inspector"] = True
+                state["inspector_process"] = (
+                    inspector if hasattr(inspector, "poll") else None
+                )
+            else:
+                drops = 0
+                print("[MSC] Could not open DevTools; restoring launcher hooks.")
+                time.sleep(0.25)
+                continue
         if state.get("inspector"):
-            # We handed the debugger to the standalone DevTools window; do not
-            # fight it for the socket. Stand by until Spotify itself closes.
-            print("[MSC] DevTools window owns the debugger for now — standing by. (Re-run the launcher to take the session back.)")
-            while is_debug_port_open():
-                time.sleep(1.0)
-            print("[MSC] Spotify closed. Exiting cleanly.")
-            return
+            inspector_process = state.get("inspector_process")
+            if inspector_process is None:
+                print("[MSC] DevTools window owns the debugger for now — standing by.")
+                while is_spotify_running():
+                    time.sleep(1.0)
+                print("[MSC] Spotify closed. Exiting cleanly.")
+                return
+            print("[MSC] DevTools window owns the debugger; waiting for it to close...")
+            while inspector_process.poll() is None and is_spotify_running():
+                time.sleep(0.5)
+            if not is_spotify_running():
+                print("[MSC] Spotify closed. Exiting cleanly.")
+                return
+            state["inspector"] = False
+            state["inspector_process"] = None
+            drops = 0
+            print("[MSC] DevTools closed; restoring launcher hooks...")
+            time.sleep(0.25)
+            continue
         if time.time() - attached_at >= 10.0:
             # We held a healthy session; reset the failure budget.
             drops = 0

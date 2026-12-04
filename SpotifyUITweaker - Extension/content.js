@@ -8,7 +8,7 @@
 const STYLE_ELEMENT_ID = "my-spotify-custom-css";
 const DEFAULT_CSS_URL = "default.css";
 
-let defaultCss = "";
+let defaultCss = null;
 
 // ----------------------------------------------------------------
 // CSS injection
@@ -29,17 +29,18 @@ function fetchDefaultCss() {
 
 function applySavedCSS() {
   chrome.storage.local.get(["customCss"], (result) => {
-    // undefined  -> first run / never saved  -> use default map
-    // ""         -> user deliberately saved empty -> respect it
+    // undefined -> first run / never saved -> use default map
+    // ""        -> user deliberately saved empty -> clear active CSS
     const css = result.customCss === undefined ? defaultCss : result.customCss;
-    if (!css) return; // default still loading, nothing to apply yet
+    if (css === null) return; // default still loading, nothing to apply yet
+    setAdaptiveThemeState(css);
     let styleEl = document.getElementById(STYLE_ELEMENT_ID);
     if (!styleEl) {
       styleEl = document.createElement("style");
       styleEl.id = STYLE_ELEMENT_ID;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = css;
+    styleEl.textContent = css || "";
   });
 }
 
@@ -200,6 +201,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // ================================================================
 let adaptiveEnabled = false;
 let lastSampledSrc = "";
+let albumSampleQueued = false;
+let albumObserver = null;
 
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -308,30 +311,33 @@ function sampleCurrentAlbumArt() {
   probe.src = img.src;
 }
 
-// Hook into applySavedCSS() so selecting/deselecting the theme toggles live sampling
-if (typeof applySavedCSS === "function") {
-  const _origApplySavedCSS = applySavedCSS;
-  applySavedCSS = function () {
-    chrome.storage.local.get(["customCss"], (result) => {
-      const css = result.customCss === undefined ? (typeof defaultCss !== "undefined" ? defaultCss : "") : result.customCss;
-      adaptiveEnabled = Boolean(css && css.includes("@msc-adaptive-album"));
-      if (!adaptiveEnabled) clearAdaptiveOverrides();
-      else sampleCurrentAlbumArt();
-    });
-    _origApplySavedCSS();
-  };
+function queueAlbumSample() {
+  if (!adaptiveEnabled || albumSampleQueued) return;
+  albumSampleQueued = true;
+  requestAnimationFrame(() => {
+    albumSampleQueued = false;
+    sampleCurrentAlbumArt();
+  });
 }
 
-// Watch the bottom player bar for track/cover art changes
-const albumObserver = new MutationObserver(() => {
-  if (adaptiveEnabled) sampleCurrentAlbumArt();
-});
-albumObserver.observe(document.body, {
-  childList: true,
-  subtree: true,
-  attributes: true,
-  attributeFilter: ["src"]
-});
+function setAdaptiveThemeState(css) {
+  adaptiveEnabled = typeof css === "string" && css.includes("@msc-adaptive-album");
+  if (!adaptiveEnabled) {
+    if (albumObserver) albumObserver.disconnect();
+    clearAdaptiveOverrides();
+    return;
+  }
+  if (!albumObserver) {
+    albumObserver = new MutationObserver(queueAlbumSample);
+  }
+  albumObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src"]
+  });
+  queueAlbumSample();
+}
 
 // ================================================================
 // 2. Equalizer Canvas Color Override (catches ANY green shade on EQ canvas)

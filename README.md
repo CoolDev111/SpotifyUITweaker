@@ -105,7 +105,7 @@ injects the whole extension.
 
 **Using it:** click the palette button left of the notification bell in
 Spotify's top bar, or press **Alt+C** (**Option+C** on macOS).
-<br>**Ctrl+Shift+D / Alt+D** opens DevTools. (Curently not working!)
+<br>**Ctrl+Shift+D / Alt+D** opens DevTools in a standalone browser window.
 <br>Quitting the launcher closes Spotify — that's expected, the client must relaunch with the debug port.
 
 Package details and troubleshooting:
@@ -160,6 +160,6 @@ CI and local builds are **unsigned** and can produce a **false positive**.
 
 ---
 
-**Version 1.5.8** · Manifest V3 · for `https://open.spotify.com` ·
+**Version 1.5.9** · Manifest V3 · for `https://open.spotify.com` ·
 Python 3 + `websockets` for the desktop-client launcher ·
 [MIT licensed](LICENSE)
