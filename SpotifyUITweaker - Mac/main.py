@@ -71,7 +71,7 @@ DEBUG_PORT = 9222
 DEBUG_HOST = "127.0.0.1"
 RELEASE_PAGE = "https://github.com/CoolDev111/SpotifyUITweaker/releases"
 
-LAUNCHER_VERSION = "1.5.9"
+LAUNCHER_VERSION = "1.6.0"
 
 LAUNCHER_AUMID = SPOTIFY_CANDIDATES[0] if IS_WINDOWS else "SpotifyUITweaker.Client"
 _SHORTCUT_NAME = "SpotifyUITweaker.lnk"
@@ -1913,7 +1913,7 @@ def build_extension_payload(bundle):
     serialized_popup_html = json.dumps(popup_html_body)
     serialized_popup_css = json.dumps(popup_css)
 
-    ver = "1.5.9"
+    ver = "1.6.0"
 
     return f"""
     (() => {{

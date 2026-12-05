@@ -33,6 +33,7 @@ const autoDerive = document.getElementById("autoDerive");
 const preview = document.getElementById("preview");
 const verBadge = document.getElementById("ver");
 const updateNotice = document.getElementById("updateNotice");
+const macLauncherReleaseLink = document.getElementById("macLauncherReleaseLink");
 
 /* Same GitHub repo main.py checks - this is the multi-platform monorepo
    (Windows/Mac launcher + this extension), so one tag covers all of them. */
@@ -194,11 +195,13 @@ const tabPanels = {
   themes: document.getElementById("tab-themes"),
   advanced: document.getElementById("tab-advanced"),
   diag: document.getElementById("tab-diag"),
+  launcher: document.getElementById("tab-launcher"),
 };
 
 function switchTab(name) {
   tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   Object.entries(tabPanels).forEach(([k, el]) => el.classList.toggle("active", k === name));
+  saveBtn.hidden = name !== "simple" && name !== "advanced";
   if (name === "simple") refreshGuiFromCss();
   if (name === "themes") {
     renderShippedThemes();
@@ -635,10 +638,16 @@ async function checkForUpdate() {
 
   updateNotice.innerHTML =
     "Update available: " + escapeHtml(cached.tag) +
-    ' — <a href="#" id="updateLink" style="color:var(--accent);font-weight:bold">View release</a>';
+    ' — <a href="#" id="updateLink" style="color:var(--accent);font-weight:bold">View macOS release</a>';
   updateNotice.hidden = false;
   document.getElementById("updateLink").addEventListener("click", (e) => {
     e.preventDefault();
+    chrome.tabs.create({ url: UPDATE_PAGE });
+  });
+}
+
+function setupLauncherControls() {
+  macLauncherReleaseLink.addEventListener("click", () => {
     chrome.tabs.create({ url: UPDATE_PAGE });
   });
 }
@@ -1036,3 +1045,4 @@ if (verBadge && extensionApiAvailable && chrome.runtime.getManifest) {
 refreshUserPresets();
 loadShippedThemes();
 checkForUpdate();
+setupLauncherControls();

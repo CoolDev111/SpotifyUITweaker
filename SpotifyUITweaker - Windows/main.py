@@ -70,11 +70,230 @@ SPOTIFY_CANDIDATES = (
 DEBUG_PORT = 9222
 DEBUG_HOST = "127.0.0.1"
 RELEASE_PAGE = "https://github.com/CoolDev111/SpotifyUITweaker/releases"
+RELEASE_API = "https://api.github.com/repos/CoolDev111/SpotifyUITweaker/releases"
+WINDOWS_UPDATE_ASSET = "SpotifyUITweaker-Windows.exe"
+MAX_UPDATE_BYTES = 150 * 1024 * 1024
 
-LAUNCHER_VERSION = "1.5.9"
+LAUNCHER_VERSION = "1.6.0"
 
 LAUNCHER_AUMID = SPOTIFY_CANDIDATES[0] if IS_WINDOWS else "SpotifyUITweaker.Client"
 _SHORTCUT_NAME = "SpotifyUITweaker.lnk"
+
+
+def _parse_version(value):
+    match = re.match(r"^v?(\d+(?:\.\d+)*)", str(value or "").strip())
+    return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def _version_greater(left, right):
+    width = max(len(left), len(right))
+    return tuple(left[i] if i < len(left) else -1 for i in range(width)) > tuple(
+        right[i] if i < len(right) else -1 for i in range(width)
+    )
+
+
+def _read_storage_dict():
+    try:
+        with open(STORAGE_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _write_storage_dict(data):
+    tmp_path = STORAGE_PATH + f".{os.getpid()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp_path, STORAGE_PATH)
+        return True
+    except OSError as exc:
+        print(f"[MSC] Could not update launcher storage ({exc!r}).")
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
+def _github_release(tag=None):
+    url = RELEASE_API + "/latest" if not tag else RELEASE_API + "/tags/" + urllib.parse.quote(tag, safe="")
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"SpotifyUITweaker/{LAUNCHER_VERSION}",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        release = json.loads(response.read().decode("utf-8"))
+    if not isinstance(release, dict):
+        raise ValueError("GitHub returned an invalid release response.")
+    return release
+
+
+def _windows_update_asset(release):
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        raise ValueError("Release has no assets.")
+    for asset in assets:
+        if asset.get("name") == WINDOWS_UPDATE_ASSET:
+            url = asset.get("browser_download_url")
+            if not isinstance(url, str) or not url.startswith(
+                "https://github.com/CoolDev111/SpotifyUITweaker/releases/download/"
+            ):
+                raise ValueError("Release asset URL is not trusted.")
+            return asset
+    raise ValueError(f"Release is missing {WINDOWS_UPDATE_ASSET}.")
+
+
+def _select_windows_update_asset(release):
+    return _windows_update_asset(release)["browser_download_url"]
+
+
+def _download_launcher_update(release):
+    if not getattr(sys, "frozen", False) or not IS_WINDOWS:
+        raise RuntimeError("Self-update is available only from the packaged Windows launcher.")
+
+    asset = _windows_update_asset(release)
+    url = asset["browser_download_url"]
+    expected_size = asset.get("size")
+    if not isinstance(expected_size, int) or expected_size <= 0 or expected_size > MAX_UPDATE_BYTES:
+        raise ValueError("Release asset has an invalid size.")
+    digest = str(asset.get("digest") or "")
+    if not digest.startswith("sha256:") or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("Release asset is missing a valid SHA-256 digest.")
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": f"SpotifyUITweaker/{LAUNCHER_VERSION}"},
+    )
+    fd, staged_path = tempfile.mkstemp(
+        prefix="SpotifyUITweaker-update-",
+        suffix=".exe",
+        dir=APP_DIR,
+    )
+    os.close(fd)
+    try:
+        downloaded = 0
+        hasher = hashlib.sha256()
+        with urllib.request.urlopen(request, timeout=30) as response:
+            with open(staged_path, "wb") as staged:
+                while True:
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > MAX_UPDATE_BYTES:
+                        raise ValueError("Update exceeds the allowed size.")
+                    staged.write(chunk)
+                    hasher.update(chunk)
+        if downloaded != expected_size:
+            raise ValueError("Downloaded update size does not match the release asset.")
+        if "sha256:" + hasher.hexdigest() != digest:
+            raise ValueError("Downloaded update checksum does not match the release asset.")
+        with open(staged_path, "rb") as staged:
+            if staged.read(2) != b"MZ" or downloaded < 1024:
+                raise ValueError("Downloaded update is not a valid Windows executable.")
+        return staged_path
+    except Exception:
+        try:
+            os.remove(staged_path)
+        except OSError:
+            pass
+        raise
+
+
+def _schedule_launcher_update(staged_path):
+    target_path = os.path.abspath(sys.executable)
+    backup_path = target_path + f".backup-{os.getpid()}"
+    fd, helper_path = tempfile.mkstemp(
+        prefix="SpotifyUITweaker-update-",
+        suffix=".cmd",
+        dir=tempfile.gettempdir(),
+    )
+    os.close(fd)
+
+    def _batch_path(value):
+        return '"' + os.path.abspath(value).replace("%", "%%") + '"'
+
+    script = f"""@echo off
+setlocal
+set "PID={os.getpid()}"
+:wait_for_exit
+tasklist /FI "PID eq %PID%" /NH 2>nul | findstr /R /C:" %PID% " >nul
+if not errorlevel 1 (
+    timeout /t 1 /nobreak >nul
+    goto wait_for_exit
+)
+move /y {_batch_path(target_path)} {_batch_path(backup_path)} >nul
+if errorlevel 1 goto rollback
+move /y {_batch_path(staged_path)} {_batch_path(target_path)} >nul
+if errorlevel 1 goto rollback
+start "" /D {_batch_path(APP_DIR)} {_batch_path(target_path)}
+del /f /q {_batch_path(backup_path)} >nul 2>nul
+del /f /q "%~f0" >nul 2>nul
+exit /b 0
+:rollback
+del /f /q {_batch_path(target_path)} >nul 2>nul
+move /y {_batch_path(backup_path)} {_batch_path(target_path)} >nul
+del /f /q "%~f0" >nul 2>nul
+exit /b 1
+"""
+    try:
+        with open(helper_path, "w", encoding="ascii") as helper:
+            helper.write(script)
+    except OSError:
+        try:
+            os.remove(helper_path)
+        except OSError:
+            pass
+        raise
+
+    try:
+        subprocess.Popen(
+            [
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"),
+            "/D",
+            "/Q",
+            "/C",
+            helper_path,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=0x08000000,
+        )
+    except Exception:
+        try:
+            os.remove(helper_path)
+        except OSError:
+            pass
+        raise
+
+
+def install_launcher_update(tag):
+    if not getattr(sys, "frozen", False) or not IS_WINDOWS:
+        raise RuntimeError("Self-update is available only from the packaged Windows launcher.")
+    release = _github_release(tag)
+    release_tag = str(release.get("tag_name") or "")
+    if not _version_greater(_parse_version(release_tag), _parse_version(LAUNCHER_VERSION)):
+        raise ValueError(f"{release_tag or tag} is not newer than {LAUNCHER_VERSION}.")
+    staged_path = _download_launcher_update(release)
+    try:
+        _schedule_launcher_update(staged_path)
+    except Exception:
+        try:
+            os.remove(staged_path)
+        except OSError:
+            pass
+        raise
+    storage = _read_storage_dict()
+    storage["launcherUpdateFrom"] = LAUNCHER_VERSION
+    storage["launcherRepinPending"] = True
+    _write_storage_dict(storage)
+    return release_tag
+
 
 if IS_WINDOWS:
     import ctypes
@@ -428,6 +647,8 @@ if IS_WINDOWS:
     _WINDOW_STORE_OK = False
     _ATOM_FALLBACK_ANNOUNCED = False
     _DEVTOOLS_REQUESTED = threading.Event()
+    _UPDATE_REQUESTED = threading.Event()
+    _UPDATE_TAG = None
 
     _VK_SHIFT = 0x10
     _VK_CONTROL = 0x11
@@ -1182,7 +1403,7 @@ if IS_WINDOWS:
         except Exception as exc:
             _tblog("window-store probe failed: " + _exc_hr(exc))
 
-    def _create_taskbar_shortcuts():
+    def _create_taskbar_shortcuts(force_refresh=False):
         """Create/refresh the pin-ready launcher shortcut.
 
         Points at the launcher (the .exe when frozen, pythonw + main.py when
@@ -1228,7 +1449,7 @@ if IS_WINDOWS:
             for t in targets
         ]
 
-        if all(_shortcut_is_current(spec) for spec in specs):
+        if not force_refresh and all(_shortcut_is_current(spec) for spec in specs):
             return desktop_lnk, False
 
         _com_ensure_thread()
@@ -1242,7 +1463,7 @@ if IS_WINDOWS:
         saved = []
         verified = {}
         for spec in specs:
-            if _shortcut_is_current(spec):
+            if not force_refresh and _shortcut_is_current(spec):
                 saved.append(spec["path"])
                 verified[spec["path"]] = True
                 continue
@@ -1576,18 +1797,18 @@ foreach ($lnk in $spec.links) {
         except Exception:
             return False
 
-    def _prompt_pin_once(lnk_path):
+    def _prompt_pin_once(lnk_path, force=False):
         """Pinning is blocked at the OS level for unpackaged shortcuts, so this
         only ever offers a one-click way to get there manually - and only
         until the user has pinned it, or storage.json records they declined."""
-        if _taskbar_pin_present():
+        if _taskbar_pin_present() and not force:
             return
         try:
             with open(STORAGE_PATH, "r", encoding="utf-8") as fh:
                 state = json.load(fh)
         except Exception:
             state = {}
-        if state.get("taskbarPinPrompted"):
+        if state.get("taskbarPinPrompted") and not force:
             return
         try:
             subprocess.Popen(["explorer", "/select,", lnk_path], **_quiet())
@@ -1602,14 +1823,38 @@ foreach ($lnk in $spec.links) {
         print("[MSC] Right-click the selected shortcut and choose 'Pin to taskbar' "
               "if you'd like it there. This only shows once.")
 
-    def _ensure_taskbar_identity():
+    def _ensure_taskbar_identity(force_prompt=False):
         """Runs once on the main thread, before Spotify is launched."""
         if not _AUMID_OK:
             return
         _set_process_aumid()
-        lnk, _created = _create_taskbar_shortcuts()
+        lnk, _created = _create_taskbar_shortcuts(force_refresh=force_prompt)
         if lnk:
-            _prompt_pin_once(lnk)
+            _prompt_pin_once(lnk, force=force_prompt)
+
+    def _refresh_launcher_shortcut():
+        _ensure_taskbar_identity(force_prompt=True)
+
+    def _start_auto_update_checker():
+        global _UPDATE_TAG
+        if not getattr(sys, "frozen", False):
+            return
+        if not _read_storage_dict().get("autoUpdateLauncher"):
+            return
+
+        def _worker():
+            global _UPDATE_TAG
+            try:
+                release = _github_release()
+                tag = str(release.get("tag_name") or "")
+                if _version_greater(_parse_version(tag), _parse_version(LAUNCHER_VERSION)):
+                    _UPDATE_TAG = tag
+                    _UPDATE_REQUESTED.set()
+                    print(f"[MSC] Launcher update {tag} found; it will install automatically.")
+            except Exception as exc:
+                print(f"[MSC] Update check failed ({exc!r}); continuing normally.")
+
+        threading.Thread(target=_worker, name="spt-update-check", daemon=True).start()
 
     _SPOTIFY_LNK_DIR = os.path.join(os.path.expandvars(r"%LOCALAPPDATA%"), "SpotifyUITweaker")
     _SPOTIFY_LNK_PATH = os.path.join(_SPOTIFY_LNK_DIR, "Spotify (Tweaker).lnk")
@@ -2028,7 +2273,7 @@ def build_extension_payload(bundle):
     serialized_popup_html = json.dumps(popup_html_body)
     serialized_popup_css = json.dumps(popup_css)
 
-    ver = "1.5.9"
+    ver = "1.6.0"
 
     return f"""
     (() => {{
@@ -2050,6 +2295,10 @@ def build_extension_payload(bundle):
         const STORAGE_DATA = {serialized_storage};
         const storageListeners = [];
         const messageListeners = [];
+        window.mscLauncherCapabilities = {{
+            selfUpdate: {str(IS_WINDOWS and bool(getattr(sys, "frozen", False))).lower()},
+            refreshShortcut: {str(IS_WINDOWS).lower()},
+        }};
 
         // 1. Intercept fetch() for extension assets (default.css, themes/themes.json, themes/*.css)
         const origFetch = window.fetch.bind(window);
@@ -2379,7 +2628,6 @@ async def session_loop(ws_url, payload, state):
             "method": "Runtime.addBinding",
             "params": {"name": "mscOpenRelease"}
         }))
-
         await ws.send(json.dumps({
             "id": 6,
             "method": "Page.addScriptToEvaluateOnNewDocument",
@@ -2396,6 +2644,12 @@ async def session_loop(ws_url, payload, state):
 
         while True:
             try:
+                if IS_WINDOWS and _UPDATE_REQUESTED.is_set():
+                    _UPDATE_REQUESTED.clear()
+                    if _UPDATE_TAG:
+                        state["update_tag"] = _UPDATE_TAG
+                        print(f"[MSC] Preparing launcher update {_UPDATE_TAG}...")
+                        break
                 if IS_WINDOWS and _DEVTOOLS_REQUESTED.is_set():
                     _DEVTOOLS_REQUESTED.clear()
                     state["open_devtools"] = True
@@ -2411,6 +2665,18 @@ async def session_loop(ws_url, payload, state):
                     name = params.get("name")
                     if name == "mscPersistStorage":
                         incoming = params.get("payload", "{}")
+                        try:
+                            persisted = json.loads(incoming)
+                            if not isinstance(persisted, dict):
+                                raise ValueError("storage payload must be an object")
+                            update_tag = persisted.pop("launcherUpdateRequest", None)
+                            refresh_shortcut = persisted.pop("launcherRefreshShortcutRequest", False)
+                            if refresh_shortcut:
+                                persisted.pop("launcherRepinPending", None)
+                            incoming = json.dumps(persisted)
+                        except (ValueError, TypeError, json.JSONDecodeError):
+                            update_tag = None
+                            refresh_shortcut = False
                         # Timeline of what is on disk — the crash-revert in
                         # main() uses this to undo a save that killed Spotify.
                         state.setdefault("disk", []).append((time.time(), incoming))
@@ -2420,6 +2686,23 @@ async def session_loop(ws_url, payload, state):
                                 f.write(incoming)
                         except OSError as exc:
                             print(f"[MSC] Could not save storage.json ({exc!r}). The Tweaker keeps working; settings just will not persist.")
+                        if refresh_shortcut:
+                            now = time.time()
+                            if now - state.get("last_shortcut_refresh", 0.0) > 2.0:
+                                state["last_shortcut_refresh"] = now
+                                try:
+                                    _refresh_launcher_shortcut()
+                                    print("[MSC] Launcher shortcut refreshed; Windows may now be used to repin it.")
+                                except Exception as exc:
+                                    print(f"[MSC] Could not refresh launcher shortcut: {exc!r}")
+                        if update_tag:
+                            tag = str(update_tag)
+                            if not re.fullmatch(r"v?\d+(?:\.\d+)*", tag):
+                                print("[MSC] Ignored an invalid launcher update tag.")
+                                continue
+                            state["update_tag"] = tag
+                            print(f"[MSC] Preparing launcher update {tag}...")
+                            break
                     elif name == "mscOpenDevTools":
                         state["open_devtools"] = True
                         print("[MSC] DevTools requested; releasing the launcher debugger connection.")
@@ -2499,6 +2782,10 @@ def main():
             _start_devtools_hotkey_hook()
         except Exception as exc:
             print(f"[MSC] DevTools hotkey hook failed to start: {exc}")
+        try:
+            _start_auto_update_checker()
+        except Exception as exc:
+            print(f"[MSC] Auto-update check failed to start: {exc}")
 
     bundle = collect_extension_bundle()
     payload = build_extension_payload(bundle)
@@ -2553,6 +2840,14 @@ def main():
         if not owns_session():
             print("[MSC] A newer launcher instance took over the session. Exiting without closing Spotify.")
             return
+        update_tag = state.pop("update_tag", None)
+        if update_tag:
+            try:
+                installed_tag = install_launcher_update(update_tag)
+                print(f"[MSC] {installed_tag} is ready. The launcher will restart after this process exits.")
+                return
+            except Exception as exc:
+                print(f"[MSC] Launcher update failed; continuing with the current version ({exc!r}).")
         if not is_spotify_running():
             _revert_storage_if_crash(state)
             print("[MSC] Spotify closed. Exiting cleanly.")

@@ -218,6 +218,24 @@ Notes:
 
 ## Updating to a newer version
 
+### Windows launcher
+
+Open the Tweaker popup from Spotify. Packaged `SpotifyUITweaker.exe` builds
+show an **Install update** action when GitHub has a newer release. Updates are
+downloaded from this repository's release assets, checked against the release
+SHA-256 digest, staged next to the executable, and installed after the
+launcher exits. Settings in `storage.json` stay in place.
+
+Enable **Install Windows launcher updates automatically** in the same popup
+to opt in to this on future launches. Source runs and macOS keep the release
+link instead of replacing their own files.
+
+Windows does not allow normal unpackaged apps to silently pin themselves.
+After an update, use **Refresh taskbar shortcut** and right-click the selected
+shortcut to pin or unpin/re-pin it if the old taskbar entry is stale.
+
+### Chrome extension
+
 Your current CSS and saved presets live in Chrome's storage, **keyed to the
 folder path you loaded the extension from** (that's how Chrome derives the
 ID of an unpacked extension). To keep them:

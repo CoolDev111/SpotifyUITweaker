@@ -403,13 +403,13 @@
   </head>
   <body>
     <h1>Spotify UI Tweaker <span id="ver">v1.5.6</span></h1>
-    <div id="updateNotice" class="notice" hidden></div>
 
     <div class="tabs">
       <button class="tab active" data-tab="simple" type="button">Simple</button>
       <button class="tab" data-tab="themes" type="button">Themes</button>
       <button class="tab" data-tab="advanced" type="button">Advanced</button>
       <button class="tab" data-tab="diag" type="button">Diagnostics</button>
+      <button class="tab" data-tab="launcher" type="button">Launcher</button>
     </div>
 
     <!-- ================= SIMPLE ================= -->
@@ -475,6 +475,33 @@
     <div id="tab-diag" class="tab-panel">
       <button id="diagBtn" class="ghost-btn" title="Checks every selector in the map against the live page DOM">Run selector diagnostics on this tab</button>
       <div id="diagResults"></div>
+    </div>
+
+    <!-- ================= LAUNCHER ================= -->
+    <div id="tab-launcher" class="tab-panel">
+      <p class="hint-line">
+        Manage launcher updates and the Windows taskbar shortcut.
+        Browser-extension users only need the release link.
+      </p>
+      <div id="updateNotice" class="notice" hidden></div>
+      <div id="launcherRepinNotice" class="notice" hidden></div>
+      <div id="launcherSettings" hidden>
+        <div class="section-title">Automatic updates</div>
+        <label class="derive-row">
+          <input type="checkbox" id="autoUpdateLauncher">
+          Install Windows launcher updates automatically
+        </label>
+        <div class="section-title" style="margin-top:12px">Taskbar shortcut</div>
+        <button type="button" id="refreshLauncherShortcut" class="ghost-btn">
+          Refresh taskbar shortcut
+        </button>
+        <p class="muted">
+          Windows requires you to pin or unpin/re-pin the refreshed shortcut manually.
+        </p>
+      </div>
+      <p id="launcherUnavailable" class="muted" hidden>
+        Launcher controls are available from the packaged Windows desktop app.
+      </p>
     </div>
 
     <!-- ================= FOOTER ================= -->

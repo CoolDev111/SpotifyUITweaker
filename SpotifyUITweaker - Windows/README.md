@@ -62,6 +62,12 @@ CI-built exes are unsigned, so SmartScreen may show a warning —
 - Click the palette button left of the notification bell in Spotify's top
   bar, or press **Alt+C**.
 - **Ctrl+Shift+D** / **Alt+D** opens DevTools.
+- The packaged launcher can install newer `SpotifyUITweaker-Windows.exe`
+  releases from the popup. Enable **Install Windows launcher updates
+  automatically** to apply them on the next launch.
+- After an update, **Refresh taskbar shortcut** recreates and selects the
+  stamped shortcut. Windows requires the user to choose **Pin to taskbar**
+  (or unpin/re-pin) when the old pin is stale.
 - Quitting the launcher closes Spotify — the client must relaunch with the
   debug flag for the injection, so that is normal.
 

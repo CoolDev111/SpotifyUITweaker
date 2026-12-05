@@ -33,6 +33,12 @@ const autoDerive = document.getElementById("autoDerive");
 const preview = document.getElementById("preview");
 const verBadge = document.getElementById("ver");
 const updateNotice = document.getElementById("updateNotice");
+const launcherRepinNotice = document.getElementById("launcherRepinNotice");
+const launcherSettings = document.getElementById("launcherSettings");
+const launcherUnavailable = document.getElementById("launcherUnavailable");
+const autoUpdateLauncher = document.getElementById("autoUpdateLauncher");
+const refreshLauncherShortcut = document.getElementById("refreshLauncherShortcut");
+const launcherRepoLink = document.getElementById("launcherRepoLink");
 
 /* Same GitHub repo main.py checks - this is the multi-platform monorepo
    (Windows/Mac launcher + this extension), so one tag covers all of them. */
@@ -194,11 +200,13 @@ const tabPanels = {
   themes: document.getElementById("tab-themes"),
   advanced: document.getElementById("tab-advanced"),
   diag: document.getElementById("tab-diag"),
+  launcher: document.getElementById("tab-launcher"),
 };
 
 function switchTab(name) {
   tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   Object.entries(tabPanels).forEach(([k, el]) => el.classList.toggle("active", k === name));
+  saveBtn.hidden = name !== "simple" && name !== "advanced";
   if (name === "simple") refreshGuiFromCss();
   if (name === "themes") {
     renderShippedThemes();
@@ -616,6 +624,7 @@ async function fetchLatestTag() {
 
 async function checkForUpdate() {
   if (!extensionApiAvailable || !chrome.runtime.getManifest) return;
+  if (!updateNotice) return;
   let current;
   try {
     current = parseVersion(chrome.runtime.getManifest().version);
@@ -635,11 +644,85 @@ async function checkForUpdate() {
 
   updateNotice.innerHTML =
     "Update available: " + escapeHtml(cached.tag) +
-    ' — <a href="#" id="updateLink" style="color:var(--accent);font-weight:bold">View release</a>';
+    ' — <a href="#" id="updateLink" style="color:var(--accent);font-weight:bold">View release</a>' +
+    (window.mscLauncherCapabilities && window.mscLauncherCapabilities.selfUpdate
+      ? ' <button type="button" id="installUpdate" class="ghost-btn">Install update</button>'
+      : "");
   updateNotice.hidden = false;
   document.getElementById("updateLink").addEventListener("click", (e) => {
     e.preventDefault();
     chrome.tabs.create({ url: UPDATE_PAGE });
+  });
+  const installUpdate = document.getElementById("installUpdate");
+  if (installUpdate) {
+    installUpdate.addEventListener("click", () => {
+      installUpdate.disabled = true;
+      installUpdate.textContent = "Preparing…";
+      setStatus("Downloading launcher update…", 15000);
+      chrome.storage.local.set({ launcherUpdateRequest: cached.tag });
+      setTimeout(() => {
+        chrome.storage.local.set({ launcherUpdateRequest: null });
+      }, 100);
+      setTimeout(() => {
+        installUpdate.disabled = false;
+        installUpdate.textContent = "Install update";
+      }, 15000);
+    });
+  }
+}
+
+function setupLauncherControls() {
+  if (launcherRepoLink) {
+    launcherRepoLink.addEventListener("click", () => {
+      chrome.tabs.create({ url: "https://github.com/" + UPDATE_REPO });
+    });
+    return;
+  }
+  const capabilities = window.mscLauncherCapabilities;
+  if (!capabilities || (!capabilities.selfUpdate && !capabilities.refreshShortcut)) {
+    launcherUnavailable.hidden = false;
+    return;
+  }
+  launcherSettings.hidden = false;
+  autoUpdateLauncher.disabled = !capabilities.selfUpdate;
+  autoUpdateLauncher.parentElement.style.display = capabilities.selfUpdate ? "" : "none";
+
+  chrome.storage.local.get(
+    ["autoUpdateLauncher", "launcherRepinPending"],
+    (stored) => {
+      autoUpdateLauncher.checked = Boolean(stored.autoUpdateLauncher);
+      if (stored.launcherRepinPending) {
+        launcherRepinNotice.innerHTML =
+          "Launcher updated. If the taskbar icon is stale, right-click the refreshed shortcut " +
+          "and choose <b>Pin to taskbar</b>.";
+        launcherRepinNotice.hidden = false;
+      }
+    },
+  );
+
+  autoUpdateLauncher.addEventListener("change", () => {
+    chrome.storage.local.set({ autoUpdateLauncher: autoUpdateLauncher.checked }, () => {
+      setStatus(
+        autoUpdateLauncher.checked
+          ? "Automatic launcher updates enabled."
+          : "Automatic launcher updates disabled.",
+      );
+    });
+  });
+
+  refreshLauncherShortcut.addEventListener("click", () => {
+    refreshLauncherShortcut.disabled = true;
+    setStatus("Refreshing launcher shortcut…", 0);
+    chrome.storage.local.set({
+      launcherRefreshShortcutRequest: true,
+      launcherRepinPending: false,
+    });
+    setTimeout(() => {
+      chrome.storage.local.set({ launcherRefreshShortcutRequest: false });
+    }, 100);
+    launcherRepinNotice.hidden = true;
+    setStatus("Shortcut refreshed. Right-click it to pin or repin it.", 3500);
+    refreshLauncherShortcut.disabled = false;
   });
 }
 
@@ -1036,3 +1119,4 @@ if (verBadge && extensionApiAvailable && chrome.runtime.getManifest) {
 refreshUserPresets();
 loadShippedThemes();
 checkForUpdate();
+setupLauncherControls();

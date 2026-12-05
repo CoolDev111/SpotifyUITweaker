@@ -403,13 +403,13 @@
   </head>
   <body>
     <h1>Spotify UI Tweaker <span id="ver">v1.5.6</span></h1>
-    <div id="updateNotice" class="notice" hidden></div>
 
     <div class="tabs">
       <button class="tab active" data-tab="simple" type="button">Simple</button>
       <button class="tab" data-tab="themes" type="button">Themes</button>
       <button class="tab" data-tab="advanced" type="button">Advanced</button>
       <button class="tab" data-tab="diag" type="button">Diagnostics</button>
+      <button class="tab" data-tab="launcher" type="button">Launcher</button>
     </div>
 
     <!-- ================= SIMPLE ================= -->
@@ -475,6 +475,22 @@
     <div id="tab-diag" class="tab-panel">
       <button id="diagBtn" class="ghost-btn" title="Checks every selector in the map against the live page DOM">Run selector diagnostics on this tab</button>
       <div id="diagResults"></div>
+    </div>
+
+    <!-- ================= LAUNCHER ================= -->
+    <div id="tab-launcher" class="tab-panel">
+      <p class="hint-line">
+        Download macOS launcher updates from the GitHub Releases page.
+      </p>
+      <div id="updateNotice" class="notice" hidden></div>
+      <button type="button" id="macLauncherReleaseLink" class="ghost-btn">
+        Open macOS launcher releases
+      </button>
+      <div class="notice">
+        After updating, replace the existing app and keep it in the same folder
+        to preserve your saved presets. macOS does not support silent self-replacement
+        of a running app bundle.
+      </div>
     </div>
 
     <!-- ================= FOOTER ================= -->
