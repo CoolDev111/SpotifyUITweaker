@@ -132,11 +132,20 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            Unsigned CI builds of the Spotify UI Tweaker.
+              Unsigned CI builds of the Spotify UI Tweaker.
+              ##### **!MacOS Not fully supported!**
 
-            - **Extension zip:** unzip, then `chrome://extensions` → Developer mode →
-              **Load unpacked** → select the `SpotifyUITweaker - Extension` folder
-            - **macOS (Apple silicon):** unzip, then right-click the app → **Open** (once),
-              or run `xattr -cr SpotifyUITweaker.app`
-            - **Windows:** SmartScreen may warn — **More info** → **Run anyway**
-            - Intel Macs: build locally with `build.command` or run from source with `run.command
+              - **Extension zip:** 
+                - Unzip, then search `chrome://extensions` in Chrome. 
+                - Toggle on **`Developer mode`** and click **`Load unpacked`**.
+                - Select the `SpotifyUITweaker - Extension` folder.
+                - Use extension while on [`open.spotify.com`](https://open.spotify.com/).
+
+              - **macOS (Apple silicon):** 
+                - Unzip, then right-click the app → **Open** (once), or run `xattr -cr SpotifyUITweaker.app`.
+
+              - **Windows:** 
+                - SmartScreen may warn — **More info** → **Run anyway**.
+
+              - **Intel Macs:**
+                - Build locally with `build.command` or run from source with `run.command`.
