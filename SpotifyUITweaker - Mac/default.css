@@ -1,4 +1,4 @@
-/* ================================================================
+﻿/* ================================================================
    MY SPOTIFY CUSTOM — MASTER SELECTOR MAP v4.1 (extension v1.5.6)
    Load into the popup editor via "Load default", then edit the
    palette in SECTION 0 and click "Apply & Save".
@@ -789,4 +789,94 @@ main [data-encore-id="buttonSecondary"]:hover {
   --essential-positive:  var(--msc-accent) !important;
   --background-positive: var(--msc-accent) !important;
   --text-positive:       var(--msc-accent) !important;
+}
+/* ------------------------------------------------------------------
+   HOTFIX (msc-search-dropdown-zfix): the frosted top bar creates a
+   stacking context, so the sidebar (z-index 4) and main-view layers
+   painted OVER the search quick-results dropdown (absolute, z-index 7,
+   mounted inside the bar itself). Raising the bar above those layers
+   makes the dropdown travel with it, above everything.
+   Diagnosed and verified live via CDP on 2026-12-21.
+   ------------------------------------------------------------------ */
+#global-nav-bar,
+[data-testid="global-nav-bar"],
+header[data-testid="global-nav-bar"] {
+  z-index: 20 !important;
+}
+
+/* ------------------------------------------------------------------
+   HOTFIX (msc-toast-glass-fix): notification toasts (notistack) render
+   as a stock pure-white encore light-theme box — unreadable on the
+   dark glass theme. Give them the same dark glass surface as menus.
+   Diagnosed and verified live via CDP on 2026-12-21.
+   ------------------------------------------------------------------ */
+.notistack-Snackbar [data-encore-id="box"] {
+  background: var(--msc-glass-panel) !important;
+  background-color: var(--msc-glass-panel) !important;
+  backdrop-filter: blur(24px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+  border: 1px solid var(--msc-glass-border) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+  color: var(--msc-text-primary) !important;
+}
+.notistack-Snackbar [data-encore-id="box"] .encore-light-theme,
+.notistack-Snackbar .encore-light-theme {
+  --text-base: var(--msc-text-primary);
+  --text-subdued: var(--msc-text-muted);
+}
+.notistack-Snackbar [data-encore-id="box"] [data-encore-id="text"],
+.notistack-Snackbar [data-encore-id="box"] span {
+  color: var(--msc-text-primary) !important;
+}
+
+
+
+/* ================================================================
+   MODERN POLISH KIT (v1.6.1) — tooltip / menus / panel headers
+   Surfaces catalogued live on the Dec-2026 client. All values are
+   var(--msc-*) driven with safe fallbacks, so it adapts to any palette.
+   ================================================================ */
+
+/* Shared tooltip (stable id) */
+#hover-or-focus-tooltip {
+  background: var(--msc-glass-panel, rgba(12, 14, 22, 0.56)) !important;
+  backdrop-filter: var(--msc-glass-blur, blur(22px) saturate(145%)) !important;
+  -webkit-backdrop-filter: var(--msc-glass-blur, blur(22px) saturate(145%)) !important;
+  border: 1px solid var(--msc-glass-border, rgba(255, 255, 255, 0.13)) !important;
+  border-radius: 8px !important;
+  color: var(--msc-text-primary, #ffffff) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45) !important;
+}
+#hover-or-focus-tooltip, #hover-or-focus-tooltip * {
+  color: var(--msc-text-primary, #ffffff) !important;
+}
+
+/* Context menus & dropdown panels — palette glass */
+[data-encore-id="menu"],
+.e-101111-menu {
+  background: var(--msc-glass-panel, rgba(12, 14, 22, 0.56)) !important;
+  backdrop-filter: var(--msc-glass-blur, blur(22px) saturate(145%)) !important;
+  -webkit-backdrop-filter: var(--msc-glass-blur, blur(22px) saturate(145%)) !important;
+  border: 1px solid var(--msc-glass-border, rgba(255, 255, 255, 0.13)) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+[data-encore-id="menuRow"]:hover,
+[data-encore-id="menuRow"]:focus-within {
+  background: var(--msc-glass-hover, rgba(255, 255, 255, 0.14)) !important;
+}
+[data-encore-id="menuDivider"],
+.e-101111-menu-divider {
+  border-color: var(--msc-glass-border, rgba(255, 255, 255, 0.13)) !important;
+}
+
+/* Side panel headers (Queue / What's New / Connect) — close button */
+[data-testid="PanelHeader_CloseButton"] {
+  color: var(--msc-text-muted, #cbd5e1) !important;
+  border-radius: 9999px !important;
+}
+[data-testid="PanelHeader_CloseButton"]:hover {
+  color: var(--msc-accent, #38bdf8) !important;
+  background: var(--msc-glass-hover, rgba(255, 255, 255, 0.14)) !important;
 }

@@ -1,4 +1,4 @@
-/* Spotify UI Tweaker popup — v1.5.6
+/* Spotify UI Tweaker popup — v1.6.1
    Tabs:
      - Simple     : palette GUI (SECTION 0 of the CSS) for whatever is loaded.
      - Themes     : bundled themes + your own saved presets — one click

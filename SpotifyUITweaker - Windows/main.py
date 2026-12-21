@@ -74,7 +74,7 @@ RELEASE_API = "https://api.github.com/repos/CoolDev111/SpotifyUITweaker/releases
 WINDOWS_UPDATE_ASSET = "SpotifyUITweaker-Windows.exe"
 MAX_UPDATE_BYTES = 150 * 1024 * 1024
 
-LAUNCHER_VERSION = "1.6.0"
+LAUNCHER_VERSION = "1.6.1"
 
 LAUNCHER_AUMID = SPOTIFY_CANDIDATES[0] if IS_WINDOWS else "SpotifyUITweaker.Client"
 _SHORTCUT_NAME = "SpotifyUITweaker.lnk"
@@ -2273,7 +2273,7 @@ def build_extension_payload(bundle):
     serialized_popup_html = json.dumps(popup_html_body)
     serialized_popup_css = json.dumps(popup_css)
 
-    ver = "1.6.0"
+    ver = "1.6.1"
 
     return f"""
     (() => {{
